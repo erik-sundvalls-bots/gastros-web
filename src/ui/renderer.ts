@@ -1003,7 +1003,7 @@ export function renderReportExportView(
         .map(
           (r) =>
             "<tr>" +
-            tbl.columns.map((c) => "<td>" + (r[c] || "—") + "</td>").join("") +
+            tbl.columns.map((c) => { const v = r[c] || (c === "BP" && (r["Systolic"] || r["Diastolic"]) ? (r["Systolic"] || "") + "/" + (r["Diastolic"] || "") : ""); return "<td>" + (v || "—") + "</td>"; }).join("") +
             "</tr>"
         )
         .join("") +

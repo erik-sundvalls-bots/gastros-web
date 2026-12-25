@@ -14,7 +14,8 @@ export interface NavSection {
 export interface RenderCallbacks {
   onSelectNode: (node: OptNode) => void;
   onChange: () => void;
-  onOpenSplash: (node: OptNode, instancePrefix: string) => void;
+  onOpenSplash: (node: OptNode, instancePrefix: string, anchorRect?: DOMRect | null) => void;
+  devMode?: boolean;
 }
 
 /**
@@ -86,7 +87,7 @@ export function extractNavSections(opt: ParsedOpt): NavSection[] {
 }
 
 function makeInspectBadge(node: OptNode, cb: RenderCallbacks): HTMLElement | null {
-  if (node.directives.length === 0) return null;
+  if (!cb.devMode || node.directives.length === 0) return null;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "dir-chip";
@@ -114,7 +115,7 @@ export function renderSectionInto(
   h2.textContent = sectionNode.label;
   header.appendChild(h2);
 
-  if (sectionNode.archetypeId) {
+  if (cb.devMode && sectionNode.archetypeId) {
     const arch = document.createElement("span");
     arch.className = "arch-tag";
     arch.textContent = sectionNode.archetypeId;
@@ -143,15 +144,17 @@ function renderGridSection(sectionNode: OptNode, store: FormStore, cb: RenderCal
   const wrap = document.createElement("div");
   wrap.className = "grid-wrap";
 
-  const info = document.createElement("div");
-  info.className = "grid-meta";
-  info.textContent =
-    "Driven by grid(" +
-    (gridDir?.grid?.cellEditable ? "cellEditable" : gridDir?.grid?.detailedEditor ? "detailedEditor" : "table") +
-    ") directive — " +
-    cols.length +
-    " configured columns.";
-  wrap.appendChild(info);
+  if (cb.devMode) {
+    const info = document.createElement("div");
+    info.className = "grid-meta";
+    info.textContent =
+      "Driven by grid(" +
+      (gridDir?.grid?.cellEditable ? "cellEditable" : gridDir?.grid?.detailedEditor ? "detailedEditor" : "table") +
+      ") directive — " +
+      cols.length +
+      " configured columns.";
+    wrap.appendChild(info);
+  }
 
   const table = document.createElement("table");
   table.className = "gastros-grid-table";
@@ -480,8 +483,10 @@ function renderCoreConcept(
   const right = document.createElement("div");
   right.className = "core-inline-side";
 
-  for (const ic of inlineChildren) {
-    right.appendChild(renderElement(ic, store, cb, instancePrefix, selectedPath, true, !isPresent));
+  if (isPresent) {
+    for (const ic of inlineChildren) {
+      right.appendChild(renderElement(ic, store, cb, instancePrefix, selectedPath, true, false));
+    }
   }
 
   const chip = makeInspectBadge(node, cb);
@@ -545,14 +550,16 @@ function renderElement(
           ? selectedTexts.join(", ")
           : selectedTexts.slice(0, 2).join(", ") + " +" + (selectedTexts.length - 2);
       btn.textContent = node.label + ": " + preview;
+      btn.title = selectedTexts.join(", ");
     } else {
-      btn.textContent = node.label + "…";
+      btn.textContent = node.label;
     }
 
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       cb.onSelectNode(node);
-      cb.onOpenSplash(node, instancePrefix);
+      const rect = typeof btn.getBoundingClientRect === "function" ? btn.getBoundingClientRect() : null;
+      cb.onOpenSplash(node, instancePrefix, rect && rect.width > 0 ? rect : null);
     });
 
     wrap.appendChild(btn);
@@ -786,18 +793,41 @@ export function renderSplashModal(
   store: FormStore,
   instancePrefix: string,
   onClose: () => void,
-  onChange: () => void
+  onChange: () => void,
+  options?: { devMode?: boolean; anchorRect?: DOMRect | null }
 ): HTMLElement {
+  const devMode = Boolean(options?.devMode);
+  const anchor = options?.anchorRect ?? null;
+  const useAnchored =
+    Boolean(anchor) &&
+    typeof window !== "undefined" &&
+    window.innerWidth >= 640;
+
   const backdrop = document.createElement("div");
-  backdrop.className = "modal-backdrop";
+  backdrop.className = "modal-backdrop" + (useAnchored ? " is-anchored" : "");
   backdrop.addEventListener("click", (e) => {
     if (e.target === backdrop) onClose();
   });
 
   const modal = document.createElement("div");
-  modal.className = "splash-modal";
+  modal.className = "splash-modal" + (useAnchored ? " is-anchored" : "");
   modal.setAttribute("role", "dialog");
   modal.setAttribute("aria-label", node.label);
+
+  if (useAnchored && anchor) {
+    const popW = 260;
+    const popH = 340;
+    let left = anchor.right + 6;
+    if (left + popW > window.innerWidth - 12) {
+      left = Math.max(12, anchor.left - popW - 6);
+    }
+    let top = anchor.top;
+    if (top + popH > window.innerHeight - 12) {
+      top = Math.max(12, window.innerHeight - popH - 12);
+    }
+    modal.style.left = Math.round(left) + "px";
+    modal.style.top = Math.round(top) + "px";
+  }
 
   const head = document.createElement("div");
   head.className = "splash-modal-head";
@@ -805,7 +835,8 @@ export function renderSplashModal(
   title.innerHTML =
     "<strong>" +
     node.label +
-    '</strong> <span class="splash-dir-tag">showAs(splash,smart)</span>';
+    "</strong>" +
+    (devMode ? ' <span class="splash-dir-tag">showAs(splash,smart)</span>' : "");
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "btn-close";
@@ -880,12 +911,13 @@ export function renderReportExportView(
   opt: ParsedOpt,
   store: FormStore,
   exportFormat: "canonical" | "flat",
-  onToggleFormat: (fmt: "canonical" | "flat") => void
+  onToggleFormat: (fmt: "canonical" | "flat") => void,
+  devMode = false
 ): void {
   container.innerHTML = "";
 
   const split = document.createElement("div");
-  split.className = "report-export-grid";
+  split.className = "report-export-grid" + (devMode ? "" : " report-only");
 
   // Left: Clinical Report Preview
   const reportPanel = document.createElement("section");
@@ -894,7 +926,7 @@ export function renderReportExportView(
   const rHead = document.createElement("div");
   rHead.className = "card-toolbar";
   const rTitle = document.createElement("h2");
-  rTitle.textContent = "Endoscopy Report Preview";
+  rTitle.textContent = "Endoscopy Report";
   const copyRepBtn = document.createElement("button");
   copyRepBtn.type = "button";
   copyRepBtn.className = "btn btn-secondary btn-sm";
@@ -1086,6 +1118,8 @@ export function renderReportExportView(
   exportPanel.appendChild(pre);
 
   split.appendChild(reportPanel);
-  split.appendChild(exportPanel);
+  if (devMode) {
+    split.appendChild(exportPanel);
+  }
   container.appendChild(split);
 }

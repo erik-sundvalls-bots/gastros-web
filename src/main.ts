@@ -30,11 +30,12 @@ export interface AppState {
   viewMode: "entry" | "report";
   exportFormat: "canonical" | "flat";
   showInspector: boolean;
+  menuOpen: boolean;
   opt: ParsedOpt | null;
   sections: NavSection[];
   activeSectionId: string | null;
   selectedNode: OptNode | null;
-  splashTarget: { node: OptNode; instancePrefix: string } | null;
+  splashTarget: { node: OptNode; instancePrefix: string; anchorRect?: DOMRect | null } | null;
   store: FormStore;
   loading: boolean;
   error: string | null;
@@ -63,7 +64,8 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     lang: "en",
     viewMode: "entry",
     exportFormat: "canonical",
-    showInspector: true,
+    showInspector: false,
+    menuOpen: false,
     opt: initialOpt ?? null,
     sections: initialOpt ? extractNavSections(initialOpt) : [],
     activeSectionId: null,
@@ -75,11 +77,23 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
   };
 
   if (state.sections.length > 0) {
-    // Default to first Findings organ so the user immediately sees MST core concepts
     const firstFinding = state.sections.find((s) => s.group.startsWith("Findings")) ?? state.sections[0];
     state.activeSectionId = firstFinding.id;
     state.selectedNode = firstFinding.node;
   }
+
+  const handleGlobalKeydown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      if (state.splashTarget) {
+        state.splashTarget = null;
+        render();
+      } else if (state.menuOpen) {
+        state.menuOpen = false;
+        render();
+      }
+    }
+  };
+  document.addEventListener("keydown", handleGlobalKeydown);
 
   async function selectExam(exam: ExamKind, lang: ExamLang): Promise<void> {
     state.exam = exam;
@@ -87,6 +101,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     state.loading = true;
     state.error = null;
     state.splashTarget = null;
+    state.menuOpen = false;
     render();
 
     try {
@@ -108,6 +123,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
 
   function render(): void {
     rootEl.innerHTML = "";
+    rootEl.classList.toggle("dev-mode", state.showInspector);
 
     // 1. Topbar
     const topbar = document.createElement("header");
@@ -116,7 +132,10 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     const brand = document.createElement("div");
     brand.className = "brand";
     brand.innerHTML =
-      '<h1>GastrOS Web</h1><span class="subtitle">openEHR + MST v2 Directive-Driven GUI</span>';
+      "<h1>GastrOS</h1>" +
+      '<span class="subtitle">' +
+      (state.showInspector ? "Developer / Model View" : "Endoscopy Reporting") +
+      "</span>";
     topbar.appendChild(brand);
 
     const controls = document.createElement("div");
@@ -126,7 +145,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     const examSeg = document.createElement("div");
     examSeg.className = "segmented";
     examSeg.setAttribute("role", "group");
-    examSeg.setAttribute("aria-label", "Exam template");
+    examSeg.setAttribute("aria-label", "Exam type");
     (["UpperGIS", "LowerGIS", "ERCP"] as ExamKind[]).forEach((ex) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -141,7 +160,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     const langSeg = document.createElement("div");
     langSeg.className = "segmented";
     langSeg.setAttribute("role", "group");
-    langSeg.setAttribute("aria-label", "Template language");
+    langSeg.setAttribute("aria-label", "Language");
     (["en", "tr"] as ExamLang[]).forEach((lg) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -161,14 +180,16 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     if (state.viewMode === "entry") entryBtn.className = "active";
     entryBtn.addEventListener("click", () => {
       state.viewMode = "entry";
+      state.menuOpen = false;
       render();
     });
     const reportBtn = document.createElement("button");
     reportBtn.type = "button";
-    reportBtn.textContent = "Report & Export";
+    reportBtn.textContent = state.showInspector ? "Report & Export" : "Report";
     if (state.viewMode === "report") reportBtn.className = "active";
     reportBtn.addEventListener("click", () => {
       state.viewMode = "report";
+      state.menuOpen = false;
       render();
     });
     modeSeg.appendChild(entryBtn);
@@ -177,41 +198,111 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
 
     topbar.appendChild(controls);
 
-    // Right actions
+    // Right actions: subtle hamburger menu (hides technical / dev tools by default)
     const right = document.createElement("div");
     right.className = "topbar-right";
 
-    const demoBtn = document.createElement("button");
-    demoBtn.type = "button";
-    demoBtn.className = "btn btn-top btn-sm";
-    demoBtn.textContent = "Load Demo Case";
-    demoBtn.addEventListener("click", () => {
-      if (!state.opt) return;
-      loadDemoCase(state.opt, state.store, state.exam);
+    const menuWrap = document.createElement("div");
+    menuWrap.className = "menu-wrap";
+
+    const menuBtn = document.createElement("button");
+    menuBtn.type = "button";
+    menuBtn.className = "btn btn-top btn-sm btn-menu" + (state.menuOpen ? " active" : "");
+    menuBtn.setAttribute("aria-haspopup", "menu");
+    menuBtn.setAttribute("aria-expanded", String(state.menuOpen));
+    menuBtn.setAttribute("aria-label", "Application menu");
+    menuBtn.textContent = "☰ Menu";
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.menuOpen = !state.menuOpen;
       render();
     });
+    menuWrap.appendChild(menuBtn);
 
-    const clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "btn btn-top btn-sm";
-    clearBtn.textContent = "Clear";
-    clearBtn.addEventListener("click", () => {
-      state.store.reset();
-      render();
-    });
+    if (state.menuOpen) {
+      const menuBackdrop = document.createElement("div");
+      menuBackdrop.className = "menu-backdrop";
+      menuBackdrop.addEventListener("click", () => {
+        state.menuOpen = false;
+        render();
+      });
+      rootEl.appendChild(menuBackdrop);
 
-    const inspBtn = document.createElement("button");
-    inspBtn.type = "button";
-    inspBtn.className = "btn btn-top btn-sm" + (state.showInspector ? " active" : "");
-    inspBtn.textContent = state.showInspector ? "Inspector: On" : "Inspector: Off";
-    inspBtn.addEventListener("click", () => {
-      state.showInspector = !state.showInspector;
-      render();
-    });
+      const dropdown = document.createElement("div");
+      dropdown.className = "menu-dropdown";
+      dropdown.setAttribute("role", "menu");
 
-    right.appendChild(demoBtn);
-    right.appendChild(clearBtn);
-    right.appendChild(inspBtn);
+      // Developer / Model View toggle
+      const devItem = document.createElement("button");
+      devItem.type = "button";
+      devItem.className = "menu-item menu-item-toggle";
+      devItem.setAttribute("role", "menuitemcheckbox");
+      devItem.setAttribute("aria-checked", String(state.showInspector));
+      devItem.dataset.action = "toggle-dev-mode";
+      devItem.innerHTML =
+        '<span class="menu-check">' +
+        (state.showInspector ? "✓" : "") +
+        "</span>" +
+        '<span><strong>Developer / Model View</strong><small>Show openEHR directives, paths, ui.* &amp; JSON</small></span>';
+      devItem.addEventListener("click", () => {
+        state.showInspector = !state.showInspector;
+        state.menuOpen = false;
+        render();
+      });
+      dropdown.appendChild(devItem);
+
+      const div1 = document.createElement("div");
+      div1.className = "menu-divider";
+      dropdown.appendChild(div1);
+
+      const demoItem = document.createElement("button");
+      demoItem.type = "button";
+      demoItem.className = "menu-item";
+      demoItem.setAttribute("role", "menuitem");
+      demoItem.textContent = "Load Demo Case";
+      demoItem.addEventListener("click", () => {
+        if (state.opt) loadDemoCase(state.opt, state.store, state.exam);
+        state.menuOpen = false;
+        render();
+      });
+      dropdown.appendChild(demoItem);
+
+      const clearItem = document.createElement("button");
+      clearItem.type = "button";
+      clearItem.className = "menu-item";
+      clearItem.setAttribute("role", "menuitem");
+      clearItem.textContent = "Clear Form";
+      clearItem.addEventListener("click", () => {
+        state.store.reset();
+        state.menuOpen = false;
+        render();
+      });
+      dropdown.appendChild(clearItem);
+
+      const div2 = document.createElement("div");
+      div2.className = "menu-divider";
+      dropdown.appendChild(div2);
+
+      const links: [string, string][] = [
+        ["README & UX Comparison", "https://github.com/erik-sundvalls-bots/gastros-web#readme"],
+        ["Linux / Mono C# Build Guide", "https://github.com/erik-sundvalls-bots/GastrOS/blob/main/BUILD-LINUX.md"],
+        ["Original C# GastrOS (Fork)", "https://github.com/erik-sundvalls-bots/GastrOS"],
+      ];
+      for (const [label, href] of links) {
+        const a = document.createElement("a");
+        a.className = "menu-item menu-link";
+        a.setAttribute("role", "menuitem");
+        a.href = href;
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.textContent = label + " ↗";
+        dropdown.appendChild(a);
+      }
+
+      menuWrap.appendChild(dropdown);
+    }
+
+    right.appendChild(menuWrap);
     topbar.appendChild(right);
     rootEl.appendChild(topbar);
 
@@ -219,7 +310,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     if (state.loading) {
       const loadDiv = document.createElement("div");
       loadDiv.className = "loading-box";
-      loadDiv.textContent = "Loading operational template (" + state.exam + " " + state.lang.toUpperCase() + ")…";
+      loadDiv.textContent = "Loading template (" + state.exam + " " + state.lang.toUpperCase() + ")…";
       rootEl.appendChild(loadDiv);
     } else if (state.error || !state.opt) {
       const errDiv = document.createElement("div");
@@ -229,10 +320,17 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     } else if (state.viewMode === "report") {
       const ws = document.createElement("main");
       ws.className = "workspace report-mode";
-      renderReportExportView(ws, state.opt, state.store, state.exportFormat, (fmt) => {
-        state.exportFormat = fmt;
-        render();
-      });
+      renderReportExportView(
+        ws,
+        state.opt,
+        state.store,
+        state.exportFormat,
+        (fmt) => {
+          state.exportFormat = fmt;
+          render();
+        },
+        state.showInspector
+      );
       rootEl.appendChild(ws);
     } else {
       const ws = document.createElement("main");
@@ -247,7 +345,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
       patDetails.className = "patient-card";
       patDetails.open = true;
       const patSum = document.createElement("summary");
-      patSum.textContent = "Patient & Exam Wrapper";
+      patSum.textContent = "Patient & Examination";
       patDetails.appendChild(patSum);
 
       const patBody = document.createElement("div");
@@ -339,23 +437,26 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
           {
             onSelectNode: (node) => {
               state.selectedNode = node;
-              const insp = rootEl.querySelector(".inspector-pane");
-              if (insp && state.opt) {
-                insp.innerHTML = renderInspectorHtml(state.opt, state.selectedNode);
+              if (state.showInspector && state.opt) {
+                const insp = rootEl.querySelector(".inspector-pane");
+                if (insp) {
+                  insp.innerHTML = renderInspectorHtml(state.opt, state.selectedNode);
+                }
               }
             },
             onChange: () => render(),
-            onOpenSplash: (node, instancePrefix) => {
-              state.splashTarget = { node, instancePrefix };
+            onOpenSplash: (node, instancePrefix, anchorRect) => {
+              state.splashTarget = { node, instancePrefix, anchorRect: anchorRect ?? null };
               render();
             },
+            devMode: state.showInspector,
           },
-          state.selectedNode?.path ?? null
+          state.showInspector ? (state.selectedNode?.path ?? null) : null
         );
       }
       ws.appendChild(mainPane);
 
-      // Right inspector pane
+      // Right inspector pane (hidden by default; shown only in Developer / Model View)
       if (state.showInspector) {
         const insp = document.createElement("aside");
         insp.className = "inspector-pane";
@@ -366,7 +467,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
       rootEl.appendChild(ws);
     }
 
-    // 3. Splash modal if open
+    // 3. Splash popup if open (anchored beside Site(s) button like original AutoHideForm)
     if (state.splashTarget) {
       const modal = renderSplashModal(
         state.splashTarget.node,
@@ -377,7 +478,11 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
           render();
         },
         () => {
-          // Live update behind modal without closing
+          // Live update behind popover without closing
+        },
+        {
+          devMode: state.showInspector,
+          anchorRect: state.splashTarget.anchorRect ?? null,
         }
       );
       rootEl.appendChild(modal);
@@ -387,7 +492,7 @@ export function mountApp(rootEl: HTMLElement, initialOpt?: ParsedOpt): {
     const footer = document.createElement("footer");
     footer.className = "app-footer";
     footer.innerHTML =
-      '<div>Derived from <a href="https://github.com/atalagk/GastrOS" target="_blank" rel="noopener">atalagk/GastrOS</a> (GPL-3.0) by Koray Atalag &amp; University of Auckland.</div>' +
+      '<div>Derived from <a href="https://github.com/atalagk/GastrOS" target="_blank" rel="noopener">atalagk/GastrOS</a> (GPL-3.0) by Koray Atalag &amp; University of Auckland · <a href="https://github.com/erik-sundvalls-bots/GastrOS/blob/main/BUILD-LINUX.md" target="_blank" rel="noopener">Linux C# Build Guide</a></div>' +
       "<div><strong>MST v2 Copyright:</strong> Minimal Standard Terminology for Gastrointestinal Endoscopy &copy; ESGE 1995 / WEO (OMED) 2008.</div>";
     rootEl.appendChild(footer);
   }
